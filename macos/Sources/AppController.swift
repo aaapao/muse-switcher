@@ -4626,7 +4626,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
             }
           }
         }
-        return (true, [
+        let result: [String: Any] = [
           "accountId": accId,
           "url": (obj["url"] as? String) ?? (entry.webView.url?.absoluteString ?? "https://muse.ai/"),
           "title": (obj["title"] as? String) ?? "Muse",
@@ -4636,7 +4636,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
           "navTabs": (obj["navTabs"] as? [[String: Any]]) ?? [],
           "newSideChatLabel": (obj["newSideChatLabel"] as? String) ?? "",
           "newSpaceLabel": (obj["newSpaceLabel"] as? String) ?? "",
-        ], nil)
+        ]
+        return (true, result, nil)
 
       case "relay.listSpaces":
         guard let accId = params["accountId"] as? String,
@@ -4669,7 +4670,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         }
         let viewRaw = (try? await entry.webView.evaluateJavaScript(MuseScripts.relayReadSectionViewJs)) as? String ?? "{}"
         let viewObj = (try? JSONSerialization.jsonObject(with: Data(viewRaw.utf8)) as? [String: Any]) ?? [:]
-        return (true, [
+        let result: [String: Any] = [
           "accountId": accId,
           "title": (obj["title"] as? String) ?? "空间",
           "url": (obj["url"] as? String) ?? (entry.webView.url?.absoluteString ?? "https://muse.ai/"),
@@ -4680,7 +4681,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
           "newSpaceLabel": (obj["newSpaceLabel"] as? String) ?? "",
           "summaryText": (viewObj["summaryText"] as? String) ?? "",
           "hasIframe": (viewObj["hasIframe"] as? Bool) ?? false,
-        ], nil)
+        ]
+        return (true, result, nil)
 
       case "relay.openSpace":
         guard let accId = params["accountId"] as? String,
@@ -4816,14 +4818,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
           try? await Task.sleep(nanoseconds: 120_000_000)
         }
         let chatObj = await readChatWithHydrationRetry(entry)
-        return (true, [
+        let result: [String: Any] = [
           "accountId": accId,
           "title": (chatObj["title"] as? String) ?? "Muse",
           "url": (chatObj["url"] as? String) ?? (entry.webView.url?.absoluteString ?? "https://muse.ai/"),
           "isGenerating": (chatObj["isGenerating"] as? Bool) ?? (accountBotStates[accId] == "working"),
           "hasPendingApproval": (chatObj["hasPendingApproval"] as? Bool) ?? (accountBotStates[accId] == "needs_auth"),
           "messages": (chatObj["messages"] as? [[String: Any]]) ?? [],
-        ], nil)
+        ]
+        return (true, result, nil)
 
       case "relay.navigateSection":
         guard let accId = params["accountId"] as? String,
@@ -4888,7 +4891,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         }
         let viewRaw = (try? await entry.webView.evaluateJavaScript(MuseScripts.relayReadSectionViewJs)) as? String ?? "{}"
         let viewObj = (try? JSONSerialization.jsonObject(with: Data(viewRaw.utf8)) as? [String: Any]) ?? [:]
-        return (true, [
+        let result: [String: Any] = [
           "accountId": accId,
           "section": section,
           "isDialog": (viewObj["isDialog"] as? Bool) ?? false,
@@ -4899,7 +4902,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
           "actions": (viewObj["actions"] as? [[String: Any]]) ?? [],
           "navTabs": (viewObj["navTabs"] as? [[String: Any]]) ?? [],
           "summaryText": (viewObj["summaryText"] as? String) ?? "",
-        ], nil)
+        ]
+        return (true, result, nil)
 
       case "relay.approvePending":
         guard let accId = params["accountId"] as? String,
@@ -4964,7 +4968,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
           if let err = m.error { item["error"] = err }
           return item
         }
-        return (true, [
+        let result: [String: Any] = [
           "id": g.id,
           "name": g.name,
           "workflowMode": g.workflowMode,
@@ -4972,7 +4976,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
           "messageCount": g.messages.count,
           "lastPreview": "",
           "messages": msgs,
-        ], nil)
+        ]
+        return (true, result, nil)
 
       case "relay.sendGroup":
         guard let gid = params["groupId"] as? String else { return (false, nil, "缺少 groupId") }
