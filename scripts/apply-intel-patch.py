@@ -264,17 +264,23 @@ def patch_controller(s):
         "      if usesArchivedCookiesFallback() { store.accountCookies.removeValue(forKey: id) }\n"
         "      if let entry = warmPool.removeValue(forKey: id)", 1)
 
-    # remove(forIdentifier:) 是 14+ API，需 #available 包裹
-    if "if #available(macOS 14.0, *) {\n        try? await WKWebsiteDataStore.remove" not in s:
-        s = s.replace(
-            "      if let uuid = UUID(uuidString: id) {\n"
-            "        try? await WKWebsiteDataStore.remove(forIdentifier: uuid)\n"
-            "      }",
-            "      if let uuid = UUID(uuidString: id) {\n"
-            "        if #available(macOS 14.0, *) {\n"
-            "          try? await WKWebsiteDataStore.remove(forIdentifier: uuid)\n"
-            "        }\n"
-            "      }", 1)
+    # remove(forIdentifier:) 是 14+ API，需 #available 包裹。用正则匹配任意形态，避免锚点随上游改动失效。
+    rm_lines = s.split("\n")
+    rm_out = []
+    for rl in rm_lines:
+        if "WKWebsiteDataStore.remove(forIdentifier:" in rl and "#available" not in rl:
+            indent = len(rl) - len(rl.lstrip())
+            pad = " " * indent
+            # 检查上一行是否已是 #available(幂等)
+            if rm_out and "#available(macOS 14.0" in rm_out[-1]:
+                rm_out.append(rl)
+                continue
+            rm_out.append(f"{pad}if #available(macOS 14.0, *) {{")
+            rm_out.append("  " + rl)
+            rm_out.append(f"{pad}}}")
+        else:
+            rm_out.append(rl)
+    s = "\n".join(rm_out)
 
     # 超大字典字面量拆分：把 "return (true, [\n...\n<indent>], nil)" 拆成显式类型局部变量，避免编译器 typecheck 超时
     tlines = s.split("\n")
