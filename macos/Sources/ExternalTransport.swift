@@ -2,12 +2,18 @@ import Foundation
 import Network
 import WebKit
 
-/// macOS 14+ 使用按账号隔离的数据存储；macOS 13 退化为共享默认存储（无隔离）。
+/// macOS 14+ 使用按账号隔离且持久化的数据存储；macOS 13 使用独立内存存储（账号间隔离，重启后靠 accountCookies 存档恢复登录态）。
 func makeIsolatedDataStore(forIdentifier uuid: UUID) -> WKWebsiteDataStore {
   if #available(macOS 14.0, *) {
     return WKWebsiteDataStore(forIdentifier: uuid)
   }
-  return WKWebsiteDataStore.default()
+  return WKWebsiteDataStore.nonPersistent()
+}
+
+/// macOS 13 兼容：判断当前是否使用「内存存储 + Cookie 存档」模式（macOS 14+ 走系统持久化隔离，无需存档）。
+func usesArchivedCookiesFallback() -> Bool {
+  if #available(macOS 14.0, *) { return false }
+  return true
 }
 
 func normalizeAccountProxy(_ raw: String?) throws -> String? {
