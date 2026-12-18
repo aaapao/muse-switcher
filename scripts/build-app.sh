@@ -22,7 +22,7 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR/ui" "$RES_DIR/mobile"
 
 swiftc -O \
-  -target arm64-apple-macosx14.0 \
+  -target x86_64-apple-macosx13.0 \
   -framework AppKit \
   -framework WebKit \
   -framework Network \
