@@ -447,7 +447,12 @@ private final class MobileMirrorView: NSObject, WKNavigationDelegate {
     super.init()
     self.webView.navigationDelegate = self
     self.webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.15.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-    self.webView.load(URLRequest(url: URL(string: "https://muse.ai/")!))
+  }
+
+  /// macOS 13 兼容：由控制器在注入存档 Cookie 后触发加载（init 内无法 await）。
+  func startLoading() {
+    guard !ready else { return }
+    webView.load(URLRequest(url: URL(string: "https://muse.ai/")!))
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1385,6 +1390,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
 
   @discardableResult
   func persistAndEmit() -> ManagerSnapshot {
+    // macOS 13：store 内含 accountCookies 存档，统一落盘（保证 Cookie 存档随任意状态变更持久化）
     StorePersistence.saveAtomic(store, to: storeUrl)
     let snap = makeSnapshot()
     emitSnapshot(snap)
@@ -1417,6 +1423,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
 
   private func removeWarmEntry(_ accountId: String) {
     if let entry = warmPool.removeValue(forKey: accountId) {
+      // macOS 13：页面回收前把内存存储里的 Cookie 快照存档（异步，不阻塞回收）
+      if usesArchivedCookiesFallback() {
+        let dataStore = entry.dataStore
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          await self.archiveCookiesFromStore(accountId, dataStore: dataStore)
+        }
+      }
       entry.suspendTask?.cancel()
       entry.suspendTask = nil
       entry.webView.stopLoading()
@@ -1477,6 +1491,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
 
     if clearBeforeImport {
       await entry.dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+      if usesArchivedCookiesFallback() { store.accountCookies[accountId] = [] }
     }
     if let cookies = initialCookies, !cookies.isEmpty {
       for spec in cookies {
@@ -1484,6 +1499,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
           await entry.dataStore.httpCookieStore.setCookie(hc)
         }
       }
+      if usesArchivedCookiesFallback() { mergeCookiesIntoArchive(cookies, accountId: accountId) }
+    } else if !clearBeforeImport {
+      // macOS 13：新建内存存储为空，加载前从存档恢复登录态
+      await restoreArchivedCookies(accountId, into: entry.dataStore)
     }
 
     entry.webView.load(URLRequest(url: URL(string: "https://muse.ai/")!))
@@ -1595,6 +1614,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     for entry in warmPool.values { await syncPluginsToView(entry) }
   }
 
+  /// macOS 13 兼容：把一组 Cookie 合并进账号存档（按 domain|path|name 去重覆盖），不立即落盘。
+  private func mergeCookiesIntoArchive(_ cookies: [CookieSpec], accountId: String) {
+    guard usesArchivedCookiesFallback() else { return }
+    var merged = store.accountCookies[accountId] ?? []
+    for spec in cookies {
+      let key = "\(spec.domain.lowercased())|\(spec.path)|\(spec.name)"
+      merged.removeAll { "\($0.domain.lowercased())|\($0.path)|\($0.name)" == key }
+      merged.append(spec)
+    }
+    store.accountCookies[accountId] = merged
+  }
+
+  /// macOS 13 兼容：把活跃页面内存存储里的 Cookie 快照写入账号存档并立即落盘。
+  private func archiveCookiesFromStore(_ accountId: String, dataStore: WKWebsiteDataStore) async {
+    guard usesArchivedCookiesFallback() else { return }
+    let all = await dataStore.httpCookieStore.allCookies()
+    let specs = all.filter { isMuseAllowedCookieDomain($0.domain) }.map(cookieSpec(from:))
+    store.accountCookies[accountId] = specs
+    StorePersistence.saveAtomic(store, to: storeUrl)
+  }
+
   private func writeCookies(_ cookies: [CookieSpec], toAccountId accountId: String) async -> Int {
     let uuid = UUID(uuidString: accountId) ?? UUID()
     let dataStore = warmPool[accountId]?.dataStore ?? makeIsolatedDataStore(forIdentifier: uuid)
@@ -1605,14 +1645,36 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         count += 1
       }
     }
+    // macOS 13：内存存储不落盘，同步写入账号存档（冷账号导入时尤其关键）
+    mergeCookiesIntoArchive(cookies, accountId: accountId)
     return count
   }
 
   private func readCookies(fromAccountId accountId: String) async -> [CookieSpec] {
     let uuid = UUID(uuidString: accountId) ?? UUID()
-    let dataStore = warmPool[accountId]?.dataStore ?? makeIsolatedDataStore(forIdentifier: uuid)
+    if let entry = warmPool[accountId] {
+      let all = await entry.dataStore.httpCookieStore.allCookies()
+      let specs = all.filter { isMuseAllowedCookieDomain($0.domain) }.map(cookieSpec(from:))
+      if usesArchivedCookiesFallback() { store.accountCookies[accountId] = specs }
+      return specs
+    }
+    if usesArchivedCookiesFallback() {
+      return store.accountCookies[accountId] ?? []
+    }
+    let dataStore = makeIsolatedDataStore(forIdentifier: uuid)
     let all = await dataStore.httpCookieStore.allCookies()
     return all.filter { isMuseAllowedCookieDomain($0.domain) }.map(cookieSpec(from:))
+  }
+
+  /// macOS 13 兼容：页面加载前，把账号存档里的 Cookie 注入到这个内存存储。
+  private func restoreArchivedCookies(_ accountId: String, into dataStore: WKWebsiteDataStore) async {
+    guard usesArchivedCookiesFallback() else { return }
+    guard let specs = store.accountCookies[accountId], !specs.isEmpty else { return }
+    for spec in specs {
+      if let hc = makeHTTPCookie(from: spec) {
+        await dataStore.httpCookieStore.setCookie(hc)
+      }
+    }
   }
 
   func isWarmViewCurrent(_ accountId: String, view: WarmMuseView) -> Bool {
@@ -1654,6 +1716,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         store.accounts[idx].cookieSessionOnly = exp.sessionOnly
         changed = true
       }
+    }
+    // macOS 13：readCookies 已把活跃页面的 Cookie 快照更新进存档，这里统一落盘
+    if usesArchivedCookiesFallback() {
+      StorePersistence.saveAtomic(store, to: storeUrl)
     }
     if changed { persistAndEmit() }
   }
@@ -1864,6 +1930,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       tempWv.removeFromSuperview()
     }
 
+    // macOS 13：冷账号临时页面用的是独立内存存储，加载前注入存档 Cookie
+    await restoreArchivedCookies(accountId, into: ds)
     tempWv.load(URLRequest(url: URL(string: "https://muse.ai/")!))
 
     // Wait for page hydration & Turbopack quota fetch (up to ~14s max, exits immediately once quotaDetail arrives)
@@ -1961,6 +2029,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
         tempWv.removeFromSuperview()
       }
 
+      await restoreArchivedCookies(accountId, into: ds)
       tempWv.load(URLRequest(url: URL(string: "https://accountscenter.meta.com/")!))
 
       for attempt in 0..<15 {
@@ -2424,6 +2493,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       guard let id = args.first as? String,
             let idx = store.accounts.firstIndex(where: { $0.id == id }) else { throw AppError("账号不存在") }
       let removed = store.accounts.remove(at: idx)
+      if usesArchivedCookiesFallback() { store.accountCookies.removeValue(forKey: id) }
       if let entry = warmPool.removeValue(forKey: id) { entry.webView.removeFromSuperview() }
       if let mv = mobileMirrorPool.removeValue(forKey: id) { mv.webView.stopLoading(); mv.webView.removeFromSuperview() }
       if let uuid = UUID(uuidString: id) {
@@ -2456,6 +2526,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       let uuid = UUID(uuidString: id) ?? UUID()
       let ds = warmPool[id]?.dataStore ?? makeIsolatedDataStore(forIdentifier: uuid)
       await ds.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+      if usesArchivedCookiesFallback() { store.accountCookies.removeValue(forKey: id) }
       store.accounts[idx].authState = "logged_out"
       store.accounts[idx].email = nil
       store.accounts[idx].emailLocked = false
@@ -4385,6 +4456,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       entry = MobileMirrorView(accountId: accId, account: acc, frame: NSRect(x: 0, y: 0, width: mirrorW, height: mirrorH))
       mobileMirrorPool[accId] = entry
       mobileMirrorContainer?.addSubview(entry.webView)
+      // macOS 13：内存存储为空，注入存档 Cookie 后再加载
+      await restoreArchivedCookies(accId, into: entry.webView.configuration.websiteDataStore!)
+      entry.startLoading()
     }
 
     activeMobileMirrorAccountId = accId
