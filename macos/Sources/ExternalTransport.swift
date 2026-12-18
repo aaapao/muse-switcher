@@ -1,6 +1,14 @@
 import Foundation
 import Network
 
+/// macOS 14+ 使用按账号隔离的数据存储；macOS 13 退化为共享默认存储（无隔离）。
+func makeIsolatedDataStore(forIdentifier uuid: UUID) -> WKWebsiteDataStore {
+  if #available(macOS 14.0, *) {
+    return WKWebsiteDataStore(forIdentifier: uuid)
+  }
+  return WKWebsiteDataStore.default()
+}
+
 func normalizeAccountProxy(_ raw: String?) throws -> String? {
   let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
   guard !trimmed.isEmpty else { return nil }
