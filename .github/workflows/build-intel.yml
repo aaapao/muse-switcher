@@ -1,13 +1,9 @@
-name: Build macOS Intel
+name: Build macOS Intel (Auto-sync upstream)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/build-intel.yml'
-      - 'scripts/build-app.sh'
-      - 'macos/**'
-      - 'package.json'
+  schedule:
+    # 每周一 03:00 UTC = 北京时间 11:00
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -16,9 +12,39 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
-      - name: Checkout
+      - name: Checkout upstream latest source
         uses: actions/checkout@v4
+        with:
+          repository: lucaisgrowing/muse-switcher
+          ref: main
+          path: src
+
+      - name: Checkout build scripts (this repo)
+        uses: actions/checkout@v4
+        with:
+          repository: aaapao/muse-switcher
+          ref: main
+          path: tooling
+
+      - name: Apply macOS 13 / Intel compatibility patch
+        id: patch
+        run: |
+          python3 tooling/scripts/apply-intel-patch.py src
+          echo "=== 补丁生效校验 ==="
+          grep -q 'apple-macosx13.0' src/scripts/build-app.sh || { echo "补丁失败: build target"; exit 1; }
+          grep -q '<string>13.0</string>' src/macos/Info.plist || { echo "补丁失败: min system"; exit 1; }
+          grep -q 'func makeIsolatedDataStore' src/macos/Sources/ExternalTransport.swift || { echo "补丁失败: data store"; exit 1; }
+          grep -q 'var accountCookies' src/macos/Sources/Models.swift || { echo "补丁失败: cookie archive"; exit 1; }
+          echo "补丁校验通过"
+
+      - name: Record upstream version
+        id: ver
+        run: |
+          V=$(cd src && node -p "require('./package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "编译版本: $V"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -26,18 +52,22 @@ jobs:
           node-version: '20'
 
       - name: Install dependencies
+        working-directory: src
         run: npm install
 
       - name: Build macOS App (Intel)
+        working-directory: src
         run: npm run build:app
 
       - name: Package App
+        working-directory: src
         run: |
           cd dist
-          zip -r -y Muse-Switcher-macOS-x64.zip "Muse Switcher.app"
+          zip -r -y "Muse-Switcher-macOS-x64-v${{ steps.ver.outputs.version }}.zip" "Muse Switcher.app"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Muse-Switcher-macOS-x64
-          path: dist/Muse-Switcher-macOS-x64.zip
+          name: Muse-Switcher-macOS-x64-v${{ steps.ver.outputs.version }}
+          path: src/dist/Muse-Switcher-macOS-x64-v${{ steps.ver.outputs.version }}.zip
+          retention-days: 90
