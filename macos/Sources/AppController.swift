@@ -52,7 +52,7 @@ final class WarmMuseView: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownlo
     self.accountId = accountId
     self.controller = controller
     let uuid = UUID(uuidString: accountId) ?? UUID()
-    let store = WKWebsiteDataStore(forIdentifier: uuid)
+    let store = makeIsolatedDataStore(forIdentifier: uuid)
     if #available(macOS 14.0, *) {
       if let proxyUrl = account.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
         store.proxyConfigurations = [proxyCfg]
@@ -422,7 +422,7 @@ private final class MobileMirrorView: NSObject, WKNavigationDelegate {
   init(accountId: String, account: MuseAccountRecord, frame: NSRect) {
     self.accountId = accountId
     let uuid = UUID(uuidString: accountId) ?? UUID()
-    let store = WKWebsiteDataStore(forIdentifier: uuid)
+    let store = makeIsolatedDataStore(forIdentifier: uuid)
     if #available(macOS 14.0, *) {
       if let proxyUrl = account.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
         store.proxyConfigurations = [proxyCfg]
@@ -1597,7 +1597,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
 
   private func writeCookies(_ cookies: [CookieSpec], toAccountId accountId: String) async -> Int {
     let uuid = UUID(uuidString: accountId) ?? UUID()
-    let dataStore = warmPool[accountId]?.dataStore ?? WKWebsiteDataStore(forIdentifier: uuid)
+    let dataStore = warmPool[accountId]?.dataStore ?? makeIsolatedDataStore(forIdentifier: uuid)
     var count = 0
     for spec in cookies {
       if let hc = makeHTTPCookie(from: spec) {
@@ -1610,7 +1610,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
 
   private func readCookies(fromAccountId accountId: String) async -> [CookieSpec] {
     let uuid = UUID(uuidString: accountId) ?? UUID()
-    let dataStore = warmPool[accountId]?.dataStore ?? WKWebsiteDataStore(forIdentifier: uuid)
+    let dataStore = warmPool[accountId]?.dataStore ?? makeIsolatedDataStore(forIdentifier: uuid)
     let all = await dataStore.httpCookieStore.allCookies()
     return all.filter { isMuseAllowedCookieDomain($0.domain) }.map(cookieSpec(from:))
   }
@@ -1838,7 +1838,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
     }
 
     let uuid = UUID(uuidString: accountId) ?? UUID()
-    let ds = WKWebsiteDataStore(forIdentifier: uuid)
+    let ds = makeIsolatedDataStore(forIdentifier: uuid)
     if #available(macOS 14.0, *) {
       if let proxyUrl = acc.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
         ds.proxyConfigurations = [proxyCfg]
@@ -1944,7 +1944,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       defer { self.metaEmailProbeInflight.remove(accountId) }
 
       let uuid = UUID(uuidString: accountId) ?? UUID()
-      let ds = self.warmPool[accountId]?.dataStore ?? WKWebsiteDataStore(forIdentifier: uuid)
+      let ds = self.warmPool[accountId]?.dataStore ?? makeIsolatedDataStore(forIdentifier: uuid)
       if #available(macOS 14.0, *) {
         if let proxyUrl = acc.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
           ds.proxyConfigurations = [proxyCfg]
@@ -2427,7 +2427,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       if let entry = warmPool.removeValue(forKey: id) { entry.webView.removeFromSuperview() }
       if let mv = mobileMirrorPool.removeValue(forKey: id) { mv.webView.stopLoading(); mv.webView.removeFromSuperview() }
       if let uuid = UUID(uuidString: id) {
-        try? await WKWebsiteDataStore.remove(forIdentifier: uuid)
+        if #available(macOS 14.0, *) {
+          try? await WKWebsiteDataStore.remove(forIdentifier: uuid)
+        }
       }
       accountErrors.removeValue(forKey: id)
       let key = MemberKey(kind: "muse", id: id)
@@ -2452,7 +2454,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       guard let id = args.first as? String,
             let idx = store.accounts.firstIndex(where: { $0.id == id }) else { throw AppError("账号不存在") }
       let uuid = UUID(uuidString: id) ?? UUID()
-      let ds = warmPool[id]?.dataStore ?? WKWebsiteDataStore(forIdentifier: uuid)
+      let ds = warmPool[id]?.dataStore ?? makeIsolatedDataStore(forIdentifier: uuid)
       await ds.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
       store.accounts[idx].authState = "logged_out"
       store.accounts[idx].email = nil
