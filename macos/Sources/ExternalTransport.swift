@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import WebKit
 
 /// macOS 14+ 使用按账号隔离的数据存储；macOS 13 退化为共享默认存储（无隔离）。
 func makeIsolatedDataStore(forIdentifier uuid: UUID) -> WKWebsiteDataStore {
