@@ -789,11 +789,14 @@ struct MuseStoreFile: Codable {
   var quickPrompts: [QuickPromptRecord]
   var siteAdapterOverrides: [SiteAdapterConfig]
   var settings: AppSettings
+  /// macOS 13 兼容：系统 WKWebsiteDataStore 无持久化隔离能力，按账号在此保存 Cookie 存档。
+  var accountCookies: [String: [CookieSpec]]
 
   enum CodingKeys: String, CodingKey {
     case version, accounts, lastActiveAccountId, groupChats, externalAgents
     case museCodeProviders, activeMuseCodeProviderId, museCodeProxyEnabled, museCodeProxyPort
     case skills, plugins, quickPrompts, siteAdapterOverrides, settings
+    case accountCookies
   }
 
   init(
@@ -802,7 +805,8 @@ struct MuseStoreFile: Codable {
     museCodeProviders: [MuseCodeProviderRecord] = [], activeMuseCodeProviderId: String? = nil,
     museCodeProxyEnabled: Bool = true, museCodeProxyPort: Int = 18421,
     skills: [SkillRecord], plugins: [PluginRecord], quickPrompts: [QuickPromptRecord] = defaultQuickPrompts(),
-    siteAdapterOverrides: [SiteAdapterConfig], settings: AppSettings
+    siteAdapterOverrides: [SiteAdapterConfig], settings: AppSettings,
+    accountCookies: [String: [CookieSpec]] = [:]
   ) {
     self.version = version; self.accounts = accounts; self.lastActiveAccountId = lastActiveAccountId
     self.groupChats = groupChats; self.externalAgents = externalAgents
@@ -810,6 +814,7 @@ struct MuseStoreFile: Codable {
     self.museCodeProxyEnabled = museCodeProxyEnabled; self.museCodeProxyPort = museCodeProxyPort
     self.skills = skills; self.plugins = plugins; self.quickPrompts = quickPrompts
     self.siteAdapterOverrides = siteAdapterOverrides; self.settings = settings
+    self.accountCookies = accountCookies
   }
 
   init(from decoder: Decoder) throws {
@@ -828,6 +833,7 @@ struct MuseStoreFile: Codable {
     quickPrompts = try c.decodeIfPresent([QuickPromptRecord].self, forKey: .quickPrompts) ?? defaultQuickPrompts()
     siteAdapterOverrides = try c.decodeIfPresent([SiteAdapterConfig].self, forKey: .siteAdapterOverrides) ?? []
     settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? defaultSettings()
+    accountCookies = try c.decodeIfPresent([String: [CookieSpec]].self, forKey: .accountCookies) ?? [:]
   }
 }
 
