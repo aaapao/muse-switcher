@@ -4457,7 +4457,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
       mobileMirrorPool[accId] = entry
       mobileMirrorContainer?.addSubview(entry.webView)
       // macOS 13：内存存储为空，注入存档 Cookie 后再加载
-      await restoreArchivedCookies(accId, into: entry.webView.configuration.websiteDataStore!)
+      await restoreArchivedCookies(accId, into: entry.webView.configuration.websiteDataStore)
       entry.startLoading()
     }
 
