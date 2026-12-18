@@ -96,43 +96,48 @@ def patch_controller(s):
     s = s.replace("WKWebsiteDataStore(forIdentifier: uuid)", "makeIsolatedDataStore(forIdentifier: uuid)")
     s = s.replace("WKWebsiteDataStore(forIdentifier: accountId)", "makeIsolatedDataStore(forIdentifier: UUID(uuidString: accountId) ?? UUID())")
 
-    # 代理配置块加 #available：匹配 "if let proxyUrl ... let proxyCfg = makeProxyConfiguration ... { ... proxyConfigurations = ... }"
-    # 用行级处理更稳妥
-    lines = s.split("\n")
+    # 代理配置块加 #available：逐行状态机。遇到 "if let proxyUrl ... makeProxyConfiguration" 起始行，
+    # 若其上方已有 #available 则跳过；否则记录该块(到同级 } 结束，可能含 else)，整体缩进并包裹。
+    src_lines = s.split("\n")
     out = []
     i = 0
-    while i < len(lines):
-        line = lines[i]
-        # 识别 store.proxyConfigurations = [...] 或 ds.proxyConfigurations
-        if ("proxyConfigurations" in line and "=" in line) and not any("#available" in lines[j] for j in range(max(0, i-3), i)):
-            # 向上找到最近的 if let proxyUrl 块起点
-            start = i
-            while start > 0 and "if let proxyUrl" not in lines[start] and "makeProxyConfiguration" not in lines[start]:
-                start -= 1
-            # 判断该块是否已被 #available 包裹
-            wrapped = any("#available(macOS 14.0" in lines[j] for j in range(max(0, start-1), min(len(lines), i+1)))
-            if not wrapped and "if let proxyUrl" in lines[start]:
-                indent = len(lines[start]) - len(lines[start].lstrip())
-                out.append(" " * indent + "if #available(macOS 14.0, *) {")
-                # 重新处理从 start 到 i 的行(整体缩进+2)
-                for k in range(start, i + 1):
-                    out.append("  " + lines[k])
-                # 找块的结束 } (else 分支的可能)
-                j = i + 1
-                # 简单情形: 后续紧跟 } else { ... } 或 }
-                # 找到与 start 同级的 }
-                depth = 0
-                while j < len(lines):
-                    out.append("  " + lines[j])
-                    if lines[j].strip() == "}" and (len(lines[j]) - len(lines[j].lstrip())) == indent:
-                        break
-                    j += 1
-                out.append(" " * indent + "}")
-                i = j + 1
-                continue
-        out.append(line)
+    while i < len(src_lines):
+        ln = src_lines[i]
+        is_start = ("if let proxyUrl" in ln and "makeProxyConfiguration" in ln)
+        if is_start:
+            indent = len(ln) - len(ln.lstrip())
+            # 若上面一行已经是 #available，说明幂等重跑，原样保留整块
+            prev = out[-1] if out else ""
+            if "#available(macOS 14.0" in prev:
+                out.append(ln); i += 1; continue
+            # 收集整块：从 i 开始，跟踪大括号深度，直到回到 indent 级别的闭合 }
+            block = []
+            depth = 0
+            j = i
+            while j < len(src_lines):
+                bl = src_lines[j]
+                block.append(bl)
+                depth += bl.count("{") - bl.count("}")
+                if j > i and depth == 0 and (len(bl) - len(bl.lstrip())) == indent and bl.strip() == "}":
+                    break
+                j += 1
+            pad = " " * indent
+            out.append(f"{pad}if #available(macOS 14.0, *) {{")
+            for bl in block:
+                out.append(("  " + bl) if bl.strip() else bl)
+            out.append(f"{pad}}}")
+            i = j + 1
+            continue
+        out.append(ln)
         i += 1
     s = "\n".join(out)
+    # 校验：每个 proxyConfigurations 赋值所在 if 块外必须紧邻 #available
+    plines = s.split("\n")
+    for idx, ln in enumerate(plines):
+        if "proxyConfigurations" in ln and "=" in ln:
+            ctx = "\n".join(plines[max(0, idx-5):idx+1])
+            if "#available(macOS 14.0" not in ctx:
+                errors.append(f"AppController.swift: proxyConfigurations 未被 #available 包裹 @L{idx+1}")
 
     # 注入 Cookie 存档辅助函数(放在 writeCookies 之前)
     if "func restoreArchivedCookies" not in s and "func writeCookies" in s:
@@ -168,7 +173,9 @@ def patch_controller(s):
         s = s.replace("  private func writeCookies(", helpers + "  private func writeCookies(", 1)
 
     # readCookies: warm 账号同步到存档 + 冷账号走存档
-    if "if usesArchivedCookiesFallback() {\n      return store.accountCookies" not in s:
+    if "if usesArchivedCookiesFallback() { return store.accountCookies" in s:
+        pass  # 已打补丁(幂等)
+    elif "if usesArchivedCookiesFallback() {\n      return store.accountCookies" not in s:
         old = (
             "  private func readCookies(fromAccountId accountId: String) async -> [CookieSpec] {\n"
             "    let uuid = deterministicDataStoreUUID(for: accountId)\n"
@@ -256,6 +263,43 @@ def patch_controller(s):
         "      let removed = store.accounts.remove(at: idx)\n"
         "      if usesArchivedCookiesFallback() { store.accountCookies.removeValue(forKey: id) }\n"
         "      if let entry = warmPool.removeValue(forKey: id)", 1)
+
+    # remove(forIdentifier:) 是 14+ API，需 #available 包裹
+    if "if #available(macOS 14.0, *) {\n        try? await WKWebsiteDataStore.remove" not in s:
+        s = s.replace(
+            "      if let uuid = UUID(uuidString: id) {\n"
+            "        try? await WKWebsiteDataStore.remove(forIdentifier: uuid)\n"
+            "      }",
+            "      if let uuid = UUID(uuidString: id) {\n"
+            "        if #available(macOS 14.0, *) {\n"
+            "          try? await WKWebsiteDataStore.remove(forIdentifier: uuid)\n"
+            "        }\n"
+            "      }", 1)
+
+    # 超大字典字面量拆分：把 "return (true, [\n...\n<indent>], nil)" 拆成显式类型局部变量，避免编译器 typecheck 超时
+    tlines = s.split("\n")
+    tout = []
+    ti = 0
+    while ti < len(tlines):
+        tl = tlines[ti]
+        if tl.strip() == "return (true, [":
+            indent = len(tl) - len(tl.lstrip())
+            # 找同级 "], nil)" 结束
+            tj = ti + 1
+            while tj < len(tlines) and not (tlines[tj].strip() == "], nil)" and (len(tlines[tj]) - len(tlines[tj].lstrip())) == indent):
+                tj += 1
+            if tj < len(tlines):
+                pad = " " * indent
+                tout.append(f"{pad}let result: [String: Any] = [")
+                for bl in tlines[ti+1:tj]:
+                    tout.append(bl)
+                tout.append(f"{pad}]")
+                tout.append(f"{pad}return (true, result, nil)")
+                ti = tj + 1
+                continue
+        tout.append(tl)
+        ti += 1
+    s = "\n".join(tout)
 
     # MobileMirrorView: init 内 load 改为 startLoading(),创建后注入存档 Cookie
     if "func startLoading()" not in s:
