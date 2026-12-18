@@ -14,6 +14,7 @@ func normalizeAccountProxy(_ raw: String?) throws -> String? {
   return "\(scheme)://\(host):\(port)"
 }
 
+@available(macOS 14.0, *)
 func makeProxyConfiguration(from proxyUrl: String) -> ProxyConfiguration? {
   guard let u = URL(string: proxyUrl),
         let host = u.host,
