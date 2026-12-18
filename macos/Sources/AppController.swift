@@ -53,10 +53,12 @@ final class WarmMuseView: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownlo
     self.controller = controller
     let uuid = UUID(uuidString: accountId) ?? UUID()
     let store = WKWebsiteDataStore(forIdentifier: uuid)
-    if let proxyUrl = account.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
-      store.proxyConfigurations = [proxyCfg]
-    } else {
-      store.proxyConfigurations = []
+    if #available(macOS 14.0, *) {
+      if let proxyUrl = account.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
+        store.proxyConfigurations = [proxyCfg]
+      } else {
+        store.proxyConfigurations = []
+      }
     }
     self.dataStore = store
 
@@ -421,10 +423,12 @@ private final class MobileMirrorView: NSObject, WKNavigationDelegate {
     self.accountId = accountId
     let uuid = UUID(uuidString: accountId) ?? UUID()
     let store = WKWebsiteDataStore(forIdentifier: uuid)
-    if let proxyUrl = account.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
-      store.proxyConfigurations = [proxyCfg]
-    } else {
-      store.proxyConfigurations = []
+    if #available(macOS 14.0, *) {
+      if let proxyUrl = account.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
+        store.proxyConfigurations = [proxyCfg]
+      } else {
+        store.proxyConfigurations = []
+      }
     }
     let cfg = WKWebViewConfiguration()
     cfg.websiteDataStore = store
@@ -1835,10 +1839,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
 
     let uuid = UUID(uuidString: accountId) ?? UUID()
     let ds = WKWebsiteDataStore(forIdentifier: uuid)
-    if let proxyUrl = acc.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
-      ds.proxyConfigurations = [proxyCfg]
-    } else {
-      ds.proxyConfigurations = []
+    if #available(macOS 14.0, *) {
+      if let proxyUrl = acc.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
+        ds.proxyConfigurations = [proxyCfg]
+      } else {
+        ds.proxyConfigurations = []
+      }
     }
     let cfg = WKWebViewConfiguration()
     cfg.websiteDataStore = ds
@@ -1939,8 +1945,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, WK
 
       let uuid = UUID(uuidString: accountId) ?? UUID()
       let ds = self.warmPool[accountId]?.dataStore ?? WKWebsiteDataStore(forIdentifier: uuid)
-      if let proxyUrl = acc.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
-        ds.proxyConfigurations = [proxyCfg]
+      if #available(macOS 14.0, *) {
+        if let proxyUrl = acc.proxyUrl, let proxyCfg = makeProxyConfiguration(from: proxyUrl) {
+          ds.proxyConfigurations = [proxyCfg]
+        }
       }
       let cfg = WKWebViewConfiguration()
       cfg.websiteDataStore = ds
